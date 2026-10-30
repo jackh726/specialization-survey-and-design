@@ -17,7 +17,9 @@ uses).
   `rustc_unsafe_specialization_marker`, and `default impl/fn/type`. Labels are reliable for the
   feature surface but not for std-internal bugs, which are filed under `T-libs` / `A-iterators` /
   `I-unsound` and name the symptom, not the mechanism. A future pass should also grep the std source
-  for the `Spec*` helper traits, `InPlaceIterable` / `SourceIter`, and the marker attributes.
+  for the `Spec*` helper traits, `InPlaceIterable` / `SourceIter`, and the marker attributes
+  (`rustc_unsafe_specialization_marker` is `rustc_allow_lifetime_dependent_specialization` since
+  Aug 2026, rust-lang/rust#159820; search under both names).
 - **Verification.** Every issue was reduced to a minimal reproduction, compiled, and run where
   behaviour was at stake, on nightly 1.98.0 (`61d7280f3`) with `-Znext-solver` as a second config.
   Nothing is invented: code comes from the issue, its comments, or a maintainer's regression test.
@@ -405,6 +407,32 @@ The tracking issue #31844 is the parent of all of these and is not repeated as a
 | [#151440](https://github.com/rust-lang/rust/issues/151440) | open | repro | `dyn` |  | blocked: solver cycle handling | How should try_as_dyn handle inductive… |
 | [#155496](https://github.com/rust-lang/rust/issues/155496) | open | repro | `dyn` |  |  | ValidationError in check_validity_requirement |
 | [#152030](https://github.com/rust-lang/rust/issues/152030) | closed | fixed | `dyn` |  | #152120 | when coercing a too large array to… |
+
+The Q2/Q6/Q7 cluster got a full t-lang thread in Jul-Aug 2026:
+[try_as_dyn potential problematic implications](https://rust-lang.zulipchat.com/#narrow/channel/213817-t-lang/topic/try_as_dyn.20potential.20problematic.20implications/with/612676944),
+started from a [#144361 comment](https://github.com/rust-lang/rust/issues/144361#issuecomment-5025110328).
+Where it landed, none of it yet reflected on the tracking issue as a decision:
+
+- The comment's negative-bounds examples (`not_clone`, `get_two_mut`) over-claim: `try_as_dyn` is
+  not guaranteed to return `Some` even when the coercion would be valid (the documented
+  lifetime-erasure rules), so Q6 is a *reliability* hazard for anyone gating on `None`, not a new
+  trait-solver capability. A reply calls the unreliability under `'static` bounds unfortunate but
+  fixable. The same point distinguishes it from real negative bounds: the solver cannot reason
+  about it, so no overlapping `Clone`/`NotClone` impl pair falls out.
+- The Q2 privacy objection was argued down to a stability question: a nameable `'static` RPIT can
+  already be boxed and downcast via `Any` on stable, so opaqueness-as-privacy does not exist today;
+  the surviving framing is that `impl Trait` promises only *stability* (callers may rely on the
+  listed traits plus auto traits, nothing more). The position that `try_as_dyn` should respect
+  opaqueness was withdrawn by its main proponent once stable downcasting was raised.
+- Mitigations discussed and left open: a `Reflect` opt-in bound (implicit with opt-out was the
+  popular variant), maybe-bounds threaded or in supertrait position (evaluated against this thread
+  in [maybe-bounds.md](maybe-bounds.md)), per-trait opt-in on the target trait, an
+  edition-flipped default, and a compiler-generated newtype wrapper for RPITs (rejected in-thread:
+  it would break `Box<dyn Any>` downcasting of RPIT values that works today).
+- Q7's concrete instance was named early: a returned `impl FnOnce()` turned into `dyn FnMut()`.
+- Confirmed in-thread: `try_as_dyn` is intended to ignore privacy exactly the way specialization
+  does; and prior art for consent annotations exists in Hylo (type parameters that may be
+  specialized on are marked).
 
 ## Issues the labels missed
 
