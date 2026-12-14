@@ -513,15 +513,13 @@ fn spec<T>() {
 }
 ```
 
-Impl specialization gives more power if specialization on *types* is allowed; with bounds only, they are likely equivalent for code.
-
-Branch specialization does not allow for type or const item specialization, while impl specialization could.
-
 **Recommendation:** We should just allow both. Branch specialization should always be desugarable to impl specialization, but can be more ergonomic in some cases.
 
 ### Do we need (and want) `default type`?
 
 Surprisingly few cases of specialization [in the ecosystem][use-case-index] use `default type`. When used, it's *often* where the type-level machinery is the product itself, rather than as a means to an end.
+
+There are some cases in std where assocaited type specialization would allow tracking specialization state in fields present on if specialization is used. (`iter::Zip` currently uses fields that are always there, but doesn't need the field in specialization is not used.)
 
 **Recommendation:** Very few uses of specialization today use associated type specialization; but they do exist. It's something we should revisit later, but should exclude for now.
 
