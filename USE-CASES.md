@@ -22,54 +22,31 @@ calling out separately.
 
 ## Methodology
 
-Uses were collected from four places.
+The survey covered both existing uses of specialization and cases developers want to express.
 
-**The standard library.** Every specialized trait in `std` was inventoried by hand from source at a
-pinned revision, with per-trait line cites.
+- **Standard library.** At Rust revision `c7fe5e9d1eb0`, the survey identified all 72 families
+  of overlapping impls in `core`, `alloc` and `std` and recorded their source locations.
+- **crates.io.** After excluding comments, strings and test- or example-only matches,
+  the source scan found 783 crates with a `specialization` or `min_specialization`
+  feature attribute, including conditional ones. Of these, 330 contained `default`
+  items. [USE-CASE-INDEX.md](USE-CASE-INDEX.md) classifies 142 of those crates.
+- **GitHub.** A separate search found 803 matching repositories outside crates.io.
+  Forks and vendored code dominated the results. The search revealed no new categories.
+- **Desired uses.** Forum discussions, issue reports, workarounds on stable Rust,
+  nightly-only implementations and the 2026 Rust project goals supplied further examples.
 
-**crates.io, exhaustively.** Every published crate was downloaded, streamed, and scanned for the
-feature gates and for `default fn` / `default impl` / `default type`. 2324 crates matched some
-marker; 1459 of those have no feature gate at all, and since `default fn` is gated syntax that
-cannot compile without one, those matches are comments, string literals and identifiers — noise.
-That leaves **865 crates that really enable specialization**, which split in two:
+The crates.io counts reflect published source. A crate's default build may never enable
+specialization, and a single framework can account for many downstream crates.
 
-- **350 author specialization themselves** — they write the `default` impl. These are the source of
-  the use cases here.
-- **515 enable the feature but write no `default`** — they enable it only so that coherence will
-  accept an impl of theirs that overlaps *someone else's* blanket default. Roughly 248 of these are
-  downstream of one trait, Solana's `AbiExample`.
-
-For each of the 350, tooling extracted the specialized trait declaration, its full impl family, and
-the blanket/override pair, all sliced from real source. A stratified sample of **159 of them was
-classified by hand**; the 142 that turned out to carry a real use are the rows of
-[USE-CASE-INDEX.md](USE-CASE-INDEX.md). The 26 auto-published `rustc-ap-*` / `ra-ap-*` compiler
-crates were excluded as not ecosystem usage.
-
-**GitHub.** The same markers were searched across GitHub and cross-referenced against the crates.io
-repositories, yielding 803 matching repositories with no crates.io publication. These turned out to
-be dominated by `rust`/`std` forks, committed vendor directories, forks of published frameworks,
-and blockchain applications inheriting `frozen-abi`. They reinforced the categories below rather
-than adding to them.
-
-**Stated demand.** Shipped code understates the demand, because the uses specialization cannot yet
-express leave no code behind. Three further sweeps covered that: forum and tracker threads asking
-for specialization; crates that fake it on stable (autoref/`spez` tricks, `TypeId` + `transmute`,
-negative-reasoning marker traits); and crates that wrote the specialization but keep it behind a
-nightly cfg or a comment saying "delete this when specialization lands". When a wish matched a use
-that already exists, the relevant section below is reinforced. The four use cases in the 2026
-project-goals document are included here as well.
-
-A few caveats. The scan and extraction are regex-driven, good for bucketing but not a parser. Crate
-counts over-weight frameworks — one extension point accounts for ~248 of the 865. And the
-hand-classified sample is ~48% of authors, so treat proportions as shape, not census.
-
-
-***NOTE:** Initial classifications were done by an LLM, and several rounds of refinement resulted in the current classification criteria. Use cases were selected through a mix of manually identifying key known examples, as well as picking representative use cases for different combinations of classification criteria (mixed between LLM- and human-chosen examples). Final classifications for examples listed were human-decided. Commentary on each example is large human-written, but some LLM-written with human-revision. Background, methodology, and overview sections were largely LLM-written with human editing and review.
+Examples below include well-known uses and cases chosen to illustrate different
+combinations of motivation, overlap and lifetime dependence. An LLM helped with initial
+classification, example selection and drafting. Final classifications for these examples where
+reviewed, confirmed, and edited by hand.
 
 ## Categorization Overview
 
 
-There are generally two axes to categorize specialization uses on: what the motivations of the use of specialization are and what the impls overlap on. There are also a number of other interesting properties to vary for some subset of specialization use-cases that are worth calling out.
+Uses are grouped by motivation, what the impls overlap on, and the role of lifetime dependence.
 
 ### Core axes
 
@@ -90,6 +67,18 @@ There are generally two axes to categorize specialization uses on: what the moti
 |---|---|
 | **trait** | a trait the type *has* |
 | **concrete type/const** | the type's exact identity, or a const value |
+
+**Lifetime-dependence**
+
+Lifetime-dependent specialization can choose a different impl when only lifetimes change. This axis describes what the use needs, not whether its current impls pass `min_specialization`.
+
+| lifetime-dependence | meaning |
+|---|---|
+| **required** | distinguishing lifetimes is part of the result, as in unrestricted type equality |
+| **limiting** | the pattern remains useful without it, but some supported types or trait impls may be excluded |
+| **irrelevant** | the pattern's choice does not depend on lifetimes, even if the implementation needs changes |
+
+A lifetime parameter, a `'static` bound, or a compiler rejection does not by itself make a use `required`. Trait-based uses are often `limiting`: a trait may be implemented for `Foo<'static>` without being implemented for every `Foo<'a>`.
 
 ### Compile-time observed specialization with `default type`
 
@@ -117,6 +106,7 @@ There are a few uses of specialization that stand in for a **reflection**-like f
 
 Motivation: performance
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 This pattern shows up anytime that you have a known *specific* type that can be handled in a more performant way. Some uses are explicitly made to be *private*, but the same pattern can extend to be a *public* interface, too.
 
@@ -156,6 +146,7 @@ The `acgmath` crate actually supports SIMD for *custom* types through specializa
 
 Motivation: performance
 Overlap: trait
+Lifetime-dependence: limiting
 
 Aside from specialization on *specific types*, it's also very common to use specialization for performance over a marker trait.
 
@@ -175,6 +166,8 @@ impl<T, I: TrustedLen<Item = T>> SpecExtend<T, I> for Vec<T> {
 
 Similar specialization is done for `Copy` (actually `TrivialClone`, which is implemented for a known set) to bypass individual-element cloning in favor of mem-copying a slice.
 
+Capability-based fast paths do not inherently need to distinguish lifetimes. Restricting specialization to lifetime-independent impls can, however, exclude some implementations of the queried trait.
+
 This latter case also shows up similarly in the ecosystem quite often. `cpython` (and previously `pyo3`) use specialization in a similar manner, creating a `Vec` from a *buffer* more performantly than from a general *sequence*.
 
 **Why it's here:** This is the next plainest case: a fast path keyed not on type *identity*, but on type *capability*.
@@ -185,6 +178,7 @@ This latter case also shows up similarly in the ecosystem quite often. `cpython`
 
 Motivation: performance
 Overlap: trait or concrete types
+Lifetime-dependence: irrelevant
 
 Of course, there are *also* cases where specialization happens on *both* concrete types and marker traits.
 
@@ -226,6 +220,7 @@ Surprisingly, this doesn't come up much otherwise.
 
 Motivation: performance
 Overlap: concrete type
+Lifetime-dependence: irrelevant
 
 In the standard library, `Iterator::step_by` is optimized for `StepBy<Range<{integer}>>`. Two separate things are specialized, and the fast path is correct only if they agree. When a `StepBy` is *created* by `step_by()`, `SpecRangeSetup::setup` rewrites the inner `Range`'s `end` field into an iteration counter. Later, on every `next()`, `StepByImpl::spec_next` reads that field back as the counter it was rewritten into. If `setup` takes the specialized path but `spec_next` takes the generic one (or the reverse), `next` misreads the field: the two impls must be selected consistently.
 
@@ -284,6 +279,7 @@ unsafe impl StepByImpl<Range<$t>> for StepBy<Range<$t>> { ... }
 
 Motivation: opt-in behavior
 Overlap: trait
+Lifetime-dependence: limiting
 
 There are many cases where crates want to opt-in to behavioral differences that are ultimately not related to correctness.
 
@@ -302,7 +298,9 @@ impl<T: fmt::Debug> fmt::Debug for DebugIt<T> {
 
 This pattern comes up extremely often, sometimes applying to `Display` or otherwise. In the standard library, it's very rarely used, with one exception for panic message printing of `BTreeMap`/`BTreeSet`.
 
-**Why it's here:** This is the first case where the specialized impl produces an observably *different* result, not just a faster one. The difference is only cosmetic, though, so it still doesn't matter whether specialization applies consistently. It is worth noting mostly because it is, by count, the most common use in the whole ecosystem.
+A `Debug` impl can be lifetime-specific. A lifetime-independent fallback therefore cannot promise to use every available `Debug` impl.
+
+**Why it's here:** This is the first case where the specialized impl produces an observably *different* result, not just a faster one. The difference is only cosmetic, though, so it still doesn't matter whether specialization applies consistently. Roughly half the opt-in behavior examples in the index use a `Debug` fallback.
 
 ---
 
@@ -310,6 +308,7 @@ This pattern comes up extremely often, sometimes applying to `Display` or otherw
 
 Motivation: opt-in or correctness
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 The `?` operator is implemented using the `FromResidual` trait. For `Result<T, E>`, the standard library implements `FromResidual<Result<!, F>>` for all `F: From<E>`. Some users desire to inject custom logic into the result propagation for some custom errors, usually capturing source or backtrace information.
 
@@ -345,7 +344,8 @@ impl<T, E, F: From<E>> ops::FromResidual<Result<convert::Infallible, E>> for Res
 ```
 
 Nothing downstream can opt into this; it is a decision `std` makes per method, and a semver-visible
-one, since marking a method `default` is a promise that it can be overridden.
+one, since marking a method `default` is a promise that it can be overridden. Also, it's important to recognize
+that even if `from_residual` was marked as `default`, there are still coherence issues with the desired function, because `Result` is not fundamental.
 
 **Why it's here:** This is the first case where the crate that wants the override does not own the blanket impl: `std` does. So the interesting question is less about what specialization can express than about whether `std` is willing to mark its own methods `default fn`: a per-method, semver-visible choice, distinct from turning specialization on at all.
 
@@ -355,6 +355,7 @@ one, since marking a method `default` is a promise that it can be overridden.
 
 Motivation: correctness
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 In some crates, serialization or deserialization (of some form) depends on some *inner type* being serialized or deserialized.
 
@@ -389,6 +390,7 @@ This is also a pretty common pattern, found in codecs, serializers, numeric libr
 
 Motivation: performance & correctness
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 `amadeus-parquet` reads each record type through an associated `Schema` and `Reader`, and picks those two *types* per record type. A blanket impl for `Box<T>` derives them from `T`'s own schema and reader; an impl for a boxed fixed-size byte array, `Box<[u8; N]>`, overrides them so the bytes are read straight into the heap allocation instead of being built as a large `[u8; N]` on the stack first. Because the override changes an associated *type* rather than a value, the whole choice is made at compile time via `default type`.
 
@@ -411,8 +413,9 @@ impl<const N: usize> ParquetData for Box<[u8; N]> {
 
 Motivation: workaround
 Overlap: concrete types
+Lifetime-dependence: limiting
 
-The `solana-frozen-abi` crate has the ability to generate tests that ensure an ABI does not change, but it needs to know the type names of a type and its fields. It does this by having an `AbiExample` trait that is required to be implemented by any type *contained* in the "object graph" that generates an "example" type.
+The `solana-frozen-abi` crate has the ability to generate tests that ensure an ABI does not change, but it needs to recursively inspect a type's ABI. It does this by having an `AbiExample` trait that is required to be implemented by any type *contained* in the "object graph" that generates an "example" type.
 
 ```rust
 impl<T> AbiExample for T {                                  // every type, by default
@@ -433,15 +436,15 @@ Three things to note about this crate:
 First, this seems like it is a substitute for reflection of some kind; what `solana-frozen-abi`
 wants to do is inspect the a struct's fields recursively and know if they change, recursively.
 
-Second, it's possible that this use of specialization isn't needed. It seems that specialization
-is used to avoid compile-time errors when foreign types are used in a derived struct (instead
-opting for a test-time error).
+Second, it's likely that this use of specialization isn't needed. Specfically largely is used to
+move compile-time errors to runtime, but also seems to reduce the boilerplate for the interaction
+between the example-generating code and serde derives.
 
-Third, this crate had the largest footprint in the survey: roughly 248 Solana consumers and
-chain forks enable specialization solely to host a derived override.
+Third, among crates without `default` items, 280 derive or manually implement
+`AbiExample` across Solana and its forks. All enable specialization conditionally.
 
-**Why it's here:** This is the most widely-deployed use found, but is basically just a workaround
-for being able to query the recursive layout of a type.
+**Why it's here:** A blanket impl in a framework can require hundreds of downstream
+crates to opt into specialization just to derive a trait.
 
 ---
 
@@ -449,9 +452,10 @@ for being able to query the recursive layout of a type.
 
 Motivation: correctness, workaround
 Overlap: capability
+Lifetime-dependence: limiting
 
-You cannot bound a `Drop` impl (E0367), so `linux-support` routes `Drop` through a specializable
-trait to get bound-dependent cleanup:
+You cannot add extra bounds on a `Drop` impl (E0367), so `linux-support` routes
+`Drop` through a specializable trait to get bound-dependent cleanup:
 
 ```rust
 impl<R, F> SpecDrop for Socket<R, F> { default fn spec_drop(&mut self) { self.manually_drop() } }
@@ -471,6 +475,7 @@ A few other crates do similar things. There is orthogonal work to have better co
 
 Motivation: richer-libs
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 Here, specialization is used to create a library that generalizes `Option` into a trait.
 
@@ -482,6 +487,8 @@ impl<T> MaybeFilter<T> for T { type Output = Option<T>; /* .. */ }
 
 There are also a small number of other crates that use specialization for type-level richness.
 
+This type-level `Option` use operates on the fixed set `T`, `Option<T>`, and `()`. It does not inherently require an unrestricted type-equality query.
+
 **Why it's here:** This pattern shows that associated type specialization can result in richer libraries, resulting in cleaner code without potential extra runtime overhead.
 
 ---
@@ -490,6 +497,7 @@ There are also a small number of other crates that use specialization for type-l
 
 Motivation: richer-libs
 Overlap: concrete types
+Lifetime-dependence: required
 
 A reflection-like use: `scrapmetal`'s `Cast<T>` reports whether `U` is the same type as `T`:
 
@@ -498,8 +506,9 @@ impl<T, U> Cast<T> for U { default fn cast(self) -> Result<T, Self> { Err(self) 
 impl<T> Cast<T> for T   { fn cast(self) -> Result<T, Self> { Ok(self) } }
 ```
 
-`specialize` exposes the same as `obj.is::<T>()`; `metatype` recovers a type's kind. On stable people
-fake it with `TypeId` and `castaway`.
+Related uses include `specialize`'s `constrain!` probes and `metatype`'s pointer-metadata classification; these do not all require unrestricted type equality.
+
+Unrestricted equality must account for lifetimes: treating `&'a u32` as `&'static u32` could let the cast extend a borrow. Restricting the API to `'static` types would be a narrower use.
 
 **Why it's here:** This case asks only whether two types are *equal* and returns that fact as its answer. This is essentially reflection.
 
@@ -509,6 +518,7 @@ fake it with `TypeId` and `castaway`.
 
 Motivation: pseudo-inheritance
 Overlap: concrete types
+Lifetime-dependence: irrelevant
 
 Specialization was originally motivated in part as a way to get inheritance-like code reuse: a base
 impl supplies default behavior, and more specific impls override it. `rucene` (a Lucene port) uses
